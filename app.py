@@ -2487,6 +2487,11 @@ BEGIN
                          NULLIF((SELECT valor FROM placar_config WHERE chave = 'meta_padrao'), '')::numeric, 0),
         'criterio', COALESCE((SELECT valor FROM placar_config WHERE chave = 'criterio'), 'valor'),
         'titulo', COALESCE((SELECT valor FROM placar_config WHERE chave = 'titulo'), 'Spoleto Capry'),
+        'meta_mes', COALESCE(NULLIF((SELECT valor FROM placar_config WHERE chave = 'meta_mes'), '')::numeric, 0),
+        'mes', (SELECT json_build_object('faturamento', COALESCE(SUM(faturamento), 0), 'tc', COALESCE(SUM(tc), 0),
+                                         'adicionais_valor', COALESCE(SUM(adicionais_valor), 0),
+                                         'adicionais_qtd', COALESCE(SUM(adicionais_qtd), 0), 'dias', COUNT(*))
+                FROM placar_vendas_dia WHERE dia BETWEEN inicio AND hoje),
         'hoje', (SELECT row_to_json(v) FROM placar_vendas_dia v WHERE dia = hoje),
         'equipes', (SELECT json_agg(json_build_object(
                         'paridade', e.paridade, 'nome', e.nome, 'integrantes', e.integrantes,
@@ -2497,7 +2502,7 @@ BEGIN
                                       SUM(adicionais_valor) AS valor, SUM(adicionais_qtd) AS qtd, COUNT(*) AS dias
                                FROM placar_vendas_dia WHERE dia BETWEEN inicio AND hoje GROUP BY 1) s ON s.p = e.paridade),
         'dias_mes', (SELECT COALESCE(json_agg(json_build_object('dia', dia, 'adicionais_valor', adicionais_valor,
-                                                               'adicionais_qtd', adicionais_qtd, 'faturamento', faturamento)
+                                                               'adicionais_qtd', adicionais_qtd, 'faturamento', faturamento, 'tc', tc)
                                               ORDER BY dia), '[]'::json)
                      FROM placar_vendas_dia WHERE dia BETWEEN inicio AND hoje)
     ) INTO resultado;
@@ -2592,6 +2597,17 @@ def interface_placar_tv():
         st.caption(f"Última atualização do robô: {str(dados_hoje['atualizado_em'])[11:16]}")
     else:
         st.caption("O robô ainda não mandou as vendas de hoje.")
+    mes_tv = tv.get("mes") or {}
+    fat_mes, tc_mes = float(mes_tv.get("faturamento") or 0), int(mes_tv.get("tc") or 0)
+    meta_mes_tv = float(tv.get("meta_mes") or 0)
+    st.markdown(f"**Acumulado do mês** ({int(mes_tv.get('dias') or 0)} dia(s) com venda)")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Faturamento no mês", f"R$ {formatar_numero_br(fat_mes)}",
+              f"{fat_mes / meta_mes_tv * 100:.0f}% da meta do mês" if meta_mes_tv else None)
+    m2.metric("TC no mês", tc_mes)
+    m3.metric("Ticket médio no mês", f"R$ {formatar_numero_br(fat_mes / tc_mes if tc_mes else 0)}")
+    m4.metric("Adicionais no mês", f"R$ {formatar_numero_br(float(mes_tv.get('adicionais_valor') or 0))}",
+              f"{float(mes_tv.get('adicionais_qtd') or 0):.0f} unidades", delta_color="off")
     nomes = {p: (equipes.get(p) or ("", ""))[0] for p in ("PAR", "IMPAR")}
     st.markdown(f"Hoje joga: **{nomes['PAR' if par_hoje else 'IMPAR']}** (dia {'par' if par_hoje else 'ímpar'}).")
     disputa = tv.get("equipes") or []
@@ -2637,9 +2653,11 @@ def interface_placar_tv():
         with st.form("placar_meta_padrao"):
             padrao = st.number_input("Meta padrão do dia (R$)", min_value=0.0, step=100.0,
                                      value=float(cfg.get("meta_padrao") or 0), format="%.2f")
-            if st.form_submit_button("💾 Salvar meta padrão", type="primary"):
-                placar_salvar_config({"meta_padrao": round(padrao, 2)})
-                st.success("Meta padrão salva.")
+            meta_mes = st.number_input("Meta do mês (R$) — opcional, deixe 0 para não mostrar", min_value=0.0, step=1000.0,
+                                       value=float(cfg.get("meta_mes") or 0), format="%.2f")
+            if st.form_submit_button("💾 Salvar metas", type="primary"):
+                placar_salvar_config({"meta_padrao": round(padrao, 2), "meta_mes": round(meta_mes, 2)})
+                st.success("Metas salvas.")
                 st.rerun()
         st.markdown("**Meta de um dia específico**")
         with st.form("placar_meta_dia"):
