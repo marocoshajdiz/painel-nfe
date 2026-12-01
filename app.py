@@ -2463,6 +2463,7 @@ SQL_PLACAR = r"""CREATE TABLE IF NOT EXISTS placar_vendas_dia (
     dia DATE PRIMARY KEY, faturamento NUMERIC(14,2) NOT NULL DEFAULT 0, tc INTEGER NOT NULL DEFAULT 0,
     ticket_medio NUMERIC(10,2) NOT NULL DEFAULT 0, adicionais_valor NUMERIC(14,2) NOT NULL DEFAULT 0,
     adicionais_qtd NUMERIC(12,3) NOT NULL DEFAULT 0, atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW());
+ALTER TABLE placar_vendas_dia ADD COLUMN IF NOT EXISTS adicionais_itens JSONB NOT NULL DEFAULT '[]'::jsonb;
 CREATE TABLE IF NOT EXISTS placar_equipes (
     paridade TEXT PRIMARY KEY CHECK (paridade IN ('PAR','IMPAR')), nome TEXT NOT NULL,
     integrantes TEXT NOT NULL DEFAULT '', atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -2486,8 +2487,7 @@ BEGIN
                          NULLIF((SELECT valor FROM placar_config WHERE chave = 'meta_padrao'), '')::numeric, 0),
         'criterio', COALESCE((SELECT valor FROM placar_config WHERE chave = 'criterio'), 'valor'),
         'titulo', COALESCE((SELECT valor FROM placar_config WHERE chave = 'titulo'), 'Spoleto Capry'),
-        'hoje', (SELECT row_to_json(v) FROM (SELECT faturamento, tc, ticket_medio, adicionais_valor, adicionais_qtd, atualizado_em
-                                             FROM placar_vendas_dia WHERE dia = hoje) v),
+        'hoje', (SELECT row_to_json(v) FROM placar_vendas_dia v WHERE dia = hoje),
         'equipes', (SELECT json_agg(json_build_object(
                         'paridade', e.paridade, 'nome', e.nome, 'integrantes', e.integrantes,
                         'valor_mes', COALESCE(s.valor, 0), 'qtd_mes', COALESCE(s.qtd, 0), 'dias', COALESCE(s.dias, 0))
@@ -2581,6 +2581,13 @@ def interface_placar_tv():
         st.progress(min(fat / meta, 1.0), text=f"Meta do dia: R$ {formatar_numero_br(meta)}")
     else:
         st.info("Sem meta para hoje. Cadastre a meta padrão na aba 🎯 Metas.")
+    itens_hoje = dados_hoje.get("adicionais_itens") or []
+    if itens_hoje:
+        with st.expander(f"⭐ Adicionais vendidos hoje ({len(itens_hoje)} tipos)"):
+            st.dataframe(pd.DataFrame([{"Adicional": i.get("produto"), "Quantidade": f"{float(i.get('qtd') or 0):.0f}",
+                                        "Valor (R$)": formatar_numero_br(float(i.get("valor") or 0))}
+                                       for i in sorted(itens_hoje, key=lambda i: -float(i.get("qtd") or 0))]),
+                         hide_index=True, use_container_width=True)
     if dados_hoje.get("atualizado_em"):
         st.caption(f"Última atualização do robô: {str(dados_hoje['atualizado_em'])[11:16]}")
     else:
