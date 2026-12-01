@@ -32,6 +32,7 @@ MODULOS_PERMISSOES = {
     "movimentacao": "📦 Movimentação de Produtos",
     "fornecedores": "🏢 Cadastro de Fornecedores",
     "boletos": "💳 Boletos",
+    "placar": "📺 Placar da TV",
 }
 
 def conectar_usuarios():
@@ -882,134 +883,6 @@ def gerar_excel_dre(nome_mes, df_dre_completo, df_lancamentos):
             ws.print_title_rows = "1:4"
     output.seek(0)
     return output.getvalue()
-
-
-def gerar_pdf_dre(nome_mes, linhas_dre, indicadores=None, totais=None):
-    """Exporta a DRE em PDF (A4), com o mesmo visual da tabela da tela.
-
-    linhas_dre: lista de dicts {"CONTA", "VALOR" (número ou None), "%" (texto)},
-    a mesma estrutura usada pela tabela HTML e pelo Excel.
-    """
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.units import mm
-    from reportlab.lib.styles import ParagraphStyle
-    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
-    from xml.sax.saxutils import escape as _esc
-
-    def limpar(texto):
-        # As fontes padrão do PDF não têm emojis nem "∑": evita quadradinhos.
-        texto = str(texto or "").replace("∑", "")
-        texto = "".join(c for c in texto if c.encode("cp1252", "ignore"))
-        return " ".join(texto.split())
-
-    AZUL = colors.HexColor("#102B51")
-    saida = io.BytesIO()
-    doc = SimpleDocTemplate(saida, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm,
-                            topMargin=15*mm, bottomMargin=15*mm,
-                            title=f"DRE Spoleto Capry - {nome_mes}")
-    largura = A4[0] - 30*mm
-    st_cel = ParagraphStyle("cel", fontName="Helvetica", fontSize=8.5, leading=10.5,
-                            textColor=colors.HexColor("#26364A"))
-    st_cel_b = ParagraphStyle("celb", parent=st_cel, fontName="Helvetica-Bold", textColor=AZUL)
-    st_sub = ParagraphStyle("sub", fontName="Helvetica", fontSize=9.5, leading=13,
-                            textColor=colors.HexColor("#35537A"))
-
-    # Faixa de título, como no Excel.
-    cabecalho = Table([[Paragraph('<font color="white" size="15"><b>SPOLETO CAPRY | DRE GERENCIAL</b></font>', st_cel)],
-                       [Paragraph(f'<font color="#D8E7FA">Competência: <b>{_esc(nome_mes)}</b> &nbsp;|&nbsp; Valores em R$ &nbsp;|&nbsp; '
-                                  f'Gerado em {datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%d/%m/%Y %H:%M")}</font>', st_cel)]],
-                      colWidths=[largura])
-    cabecalho.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), AZUL),
-                                   ("TOPPADDING", (0, 0), (-1, 0), 9), ("BOTTOMPADDING", (0, -1), (-1, -1), 9),
-                                   ("LEFTPADDING", (0, 0), (-1, -1), 10)]))
-    story = [cabecalho, Spacer(1, 8)]
-
-    if indicadores:
-        celulas = [Paragraph(f'<font size="7.5" color="#526581">{_esc(t)}</font><br/>'
-                             f'<font size="11"><b>R$ {formatar_numero_br(v)}</b></font>', st_cel_b)
-                   for t, v in indicadores]
-        kpis = Table([celulas], colWidths=[largura / len(celulas)] * len(celulas))
-        kpis.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F4F7FC")),
-                                  ("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#DBE5F2")),
-                                  ("LINEAFTER", (0, 0), (-2, -1), 0.5, colors.HexColor("#DBE5F2")),
-                                  ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
-        story += [kpis, Spacer(1, 8)]
-
-    dados = [["CONTA", "VALOR", "%"]]
-    estilos = [
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E477C")),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-        ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LINEBELOW", (0, 1), (-1, -1), 0.3, colors.HexColor("#EEF2F7")),
-        ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-    ]
-    for linha in linhas_dre:
-        conta = str(linha.get("CONTA") or "")
-        rotulo = conta.strip()
-        valor = linha.get("VALOR")
-        perc = str(linha.get("%") or "")
-        tem_valor = valor is not None and not (isinstance(valor, float) and math.isnan(valor))
-        valor_txt = f"R$ {formatar_numero_br(valor)}" if tem_valor else ""
-        i = len(dados)
-        # Mesma classificação da tabela HTML da tela.
-        if not rotulo or set(rotulo) <= set("-─ ") or "DESPESAS NÃO OPERACIONAIS ──" in rotulo:
-            texto = "" if set(rotulo) <= set("- ") else limpar(rotulo.strip("─ "))
-            dados.append([Paragraph(f'<font size="7.5" color="#64748B"><b>{_esc(texto)}</b></font>', st_cel), "", ""])
-            estilos += [("SPAN", (0, i), (-1, i)), ("TOPPADDING", (0, i), (-1, i), 6)]
-            continue
-        if conta.startswith("  •") or rotulo.startswith("(-)"):
-            classe = "item"
-        elif rotulo.startswith("∑"):
-            classe = "subtotal"
-        elif "RESULTADO FINAL" in rotulo or "TOTAL GERAL DE DESPESAS" in rotulo:
-            classe = "final"
-        elif not valor_txt:
-            classe = "grupo"
-        else:
-            classe = "total"
-        texto = _esc(limpar(rotulo))
-        if classe == "item":
-            dados.append([Paragraph("&nbsp;&nbsp;&nbsp;&nbsp;" + texto, st_cel), valor_txt, perc])
-        else:
-            dados.append([Paragraph(texto, st_cel_b), valor_txt, perc])
-            estilos.append(("FONTNAME", (1, i), (-1, i), "Helvetica-Bold"))
-            estilos.append(("TEXTCOLOR", (1, i), (-1, i), AZUL))
-        if classe == "subtotal":
-            estilos += [("BACKGROUND", (0, i), (-1, i), colors.HexColor("#DBEAFE")),
-                        ("LINEABOVE", (0, i), (-1, i), 0.8, colors.HexColor("#93C5FD")),
-                        ("LINEBELOW", (0, i), (-1, i), 0.8, colors.HexColor("#93C5FD"))]
-        elif classe == "total":
-            estilos.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#F1F5F9")))
-        elif classe == "final":
-            estilos.append(("BACKGROUND", (0, i), (-1, i), colors.HexColor("#BFDBFE")))
-        elif classe == "grupo":
-            estilos.append(("TOPPADDING", (0, i), (-1, i), 7))
-        if tem_valor and float(valor) < 0:
-            estilos.append(("TEXTCOLOR", (1, i), (1, i), colors.HexColor("#B91C1C")))
-
-    tabela = Table(dados, colWidths=[largura * 0.64, largura * 0.22, largura * 0.14], repeatRows=1)
-    tabela.setStyle(TableStyle(estilos))
-    story.append(tabela)
-
-    if totais:
-        story.append(Spacer(1, 8))
-        story.append(Paragraph(" &nbsp;|&nbsp; ".join(
-            f"{_esc(nome)}: <b>R$ {formatar_numero_br(v)}</b>" for nome, v in totais), st_sub))
-
-    def rodape(canvas, doc_):
-        canvas.saveState()
-        canvas.setFont("Helvetica", 7.5)
-        canvas.setFillColor(colors.HexColor("#8A99AD"))
-        canvas.drawString(15*mm, 9*mm, f"Spoleto Capry · DRE {nome_mes}")
-        canvas.drawRightString(A4[0] - 15*mm, 9*mm, f"Página {doc_.page}")
-        canvas.restoreState()
-
-    doc.build(story, onFirstPage=rodape, onLaterPages=rodape)
-    return saida.getvalue()
 
 
 
@@ -1900,7 +1773,8 @@ opcoes_menu = [("dre", f"📊 DRE Spoleto ({NOMES_MESES[mes_ativo]})"),
     ("inventario", "📦 Inventário e Produtos"),
     ("movimentacao", "📦 Movimentação de Produtos"),
     ("fornecedores", "🏢 Cadastro de Fornecedores"),
-    ("boletos", "💳 Boletos")]
+    ("boletos", "💳 Boletos"),
+    ("placar", "📺 Placar da TV")]
 permitidos = list(MODULOS_PERMISSOES) if identidade["admin"] else identidade["permissoes"]
 visiveis = [nome for codigo, nome in opcoes_menu if codigo in permitidos]
 if identidade["admin"]:
@@ -2580,6 +2454,227 @@ def interface_boletos_horte():
 
 if menu == "💳 Boletos":
     interface_boletos_horte()
+
+
+# ==============================================================================
+# 📺 PLACAR DA TV — equipes, metas e números do dia (o robô GCOM grava as vendas)
+# ==============================================================================
+SQL_PLACAR = r"""CREATE TABLE IF NOT EXISTS placar_vendas_dia (
+    dia DATE PRIMARY KEY, faturamento NUMERIC(14,2) NOT NULL DEFAULT 0, tc INTEGER NOT NULL DEFAULT 0,
+    ticket_medio NUMERIC(10,2) NOT NULL DEFAULT 0, adicionais_valor NUMERIC(14,2) NOT NULL DEFAULT 0,
+    adicionais_qtd NUMERIC(12,3) NOT NULL DEFAULT 0, atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS placar_equipes (
+    paridade TEXT PRIMARY KEY CHECK (paridade IN ('PAR','IMPAR')), nome TEXT NOT NULL,
+    integrantes TEXT NOT NULL DEFAULT '', atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW());
+CREATE TABLE IF NOT EXISTS placar_metas (dia DATE PRIMARY KEY, meta NUMERIC(14,2) NOT NULL);
+CREATE TABLE IF NOT EXISTS placar_config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL);
+INSERT INTO placar_equipes (paridade, nome) VALUES ('PAR','Equipe Par'),('IMPAR','Equipe Ímpar') ON CONFLICT DO NOTHING;
+
+-- Única porta pública: a página da TV chama esta função (somente leitura).
+CREATE OR REPLACE FUNCTION public.placar_tv() RETURNS json
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $fn$
+DECLARE
+    hoje date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
+    inicio date := date_trunc('month', (now() AT TIME ZONE 'America/Sao_Paulo'))::date;
+    resultado json;
+BEGIN
+    SELECT json_build_object(
+        'agora', now(),
+        'dia', hoje,
+        'equipe_hoje', CASE WHEN extract(day FROM hoje)::int % 2 = 0 THEN 'PAR' ELSE 'IMPAR' END,
+        'meta', COALESCE((SELECT meta FROM placar_metas WHERE dia = hoje),
+                         NULLIF((SELECT valor FROM placar_config WHERE chave = 'meta_padrao'), '')::numeric, 0),
+        'criterio', COALESCE((SELECT valor FROM placar_config WHERE chave = 'criterio'), 'valor'),
+        'titulo', COALESCE((SELECT valor FROM placar_config WHERE chave = 'titulo'), 'Spoleto Capry'),
+        'hoje', (SELECT row_to_json(v) FROM (SELECT faturamento, tc, ticket_medio, adicionais_valor, adicionais_qtd, atualizado_em
+                                             FROM placar_vendas_dia WHERE dia = hoje) v),
+        'equipes', (SELECT json_agg(json_build_object(
+                        'paridade', e.paridade, 'nome', e.nome, 'integrantes', e.integrantes,
+                        'valor_mes', COALESCE(s.valor, 0), 'qtd_mes', COALESCE(s.qtd, 0), 'dias', COALESCE(s.dias, 0))
+                        ORDER BY e.paridade DESC)
+                    FROM placar_equipes e
+                    LEFT JOIN (SELECT CASE WHEN extract(day FROM dia)::int % 2 = 0 THEN 'PAR' ELSE 'IMPAR' END AS p,
+                                      SUM(adicionais_valor) AS valor, SUM(adicionais_qtd) AS qtd, COUNT(*) AS dias
+                               FROM placar_vendas_dia WHERE dia BETWEEN inicio AND hoje GROUP BY 1) s ON s.p = e.paridade),
+        'dias_mes', (SELECT COALESCE(json_agg(json_build_object('dia', dia, 'adicionais_valor', adicionais_valor,
+                                                               'adicionais_qtd', adicionais_qtd, 'faturamento', faturamento)
+                                              ORDER BY dia), '[]'::json)
+                     FROM placar_vendas_dia WHERE dia BETWEEN inicio AND hoje)
+    ) INTO resultado;
+    RETURN resultado;
+END
+$fn$;
+
+-- Fecha o banco para a chave pública (anon): só a função acima fica liberada.
+DO $do$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') AND EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+        EXECUTE 'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated';
+        EXECUTE 'REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated';
+        EXECUTE 'REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM anon, authenticated';
+        EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated';
+        EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated';
+        EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated';
+        EXECUTE 'REVOKE ALL ON FUNCTION public.placar_tv() FROM PUBLIC';
+        EXECUTE 'GRANT EXECUTE ON FUNCTION public.placar_tv() TO anon';
+    END IF;
+END
+$do$;
+"""
+
+
+def preparar_placar():
+    """Cria as tabelas do placar, a função pública placar_tv() e fecha o resto do banco
+    para a chave pública (anon) do Supabase, que fica visível na página da TV."""
+    if st.session_state.get("placar_preparado"):
+        return
+    with conectar_db() as conn, conn.cursor() as cur:
+        cur.execute(SQL_PLACAR)
+    st.session_state["placar_preparado"] = True
+
+
+def placar_config():
+    with conectar_db() as conn, conn.cursor() as cur:
+        cur.execute("SELECT chave, valor FROM placar_config")
+        return dict(cur.fetchall())
+
+
+def placar_salvar_config(valores):
+    with conectar_db() as conn, conn.cursor() as cur:
+        for chave, valor in valores.items():
+            cur.execute("""INSERT INTO placar_config (chave, valor) VALUES (%s,%s)
+                           ON CONFLICT (chave) DO UPDATE SET valor=EXCLUDED.valor""", (chave, str(valor)))
+
+
+def interface_placar_tv():
+    st.title("📺 Placar da TV")
+    st.caption("Configure aqui o que aparece na TV da loja. As vendas de hoje (balcão) chegam sozinhas pelo Robô GCOM a cada 15 minutos.")
+    try:
+        preparar_placar()
+        cfg = placar_config()
+        hoje = datetime.now(ZoneInfo("America/Sao_Paulo")).date()
+        par_hoje = hoje.day % 2 == 0
+        with conectar_db() as conn, conn.cursor() as cur:
+            cur.execute("SELECT placar_tv()")
+            tv = cur.fetchone()[0] or {}
+            cur.execute("SELECT paridade, nome, integrantes FROM placar_equipes")
+            equipes = {p: (n, i) for p, n, i in cur.fetchall()}
+            cur.execute("SELECT dia, meta FROM placar_metas WHERE dia >= %s ORDER BY dia", (hoje.replace(day=1),))
+            metas_dia = cur.fetchall()
+    except Exception as erro:
+        st.error(f"Não foi possível preparar o placar no banco: {type(erro).__name__}: {erro}")
+        return
+
+    # ---------------- Hoje
+    st.subheader(f"Hoje, {hoje:%d/%m/%Y}")
+    dados_hoje = tv.get("hoje") or {}
+    meta = float(tv.get("meta") or 0)
+    fat = float(dados_hoje.get("faturamento") or 0)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Faturamento (balcão)", f"R$ {formatar_numero_br(fat)}",
+              f"{fat / meta * 100:.0f}% da meta" if meta else None)
+    c2.metric("TC", int(dados_hoje.get("tc") or 0))
+    c3.metric("Ticket médio", f"R$ {formatar_numero_br(float(dados_hoje.get('ticket_medio') or 0))}")
+    c4.metric("Adicionais", f"R$ {formatar_numero_br(float(dados_hoje.get('adicionais_valor') or 0))}",
+              f"{float(dados_hoje.get('adicionais_qtd') or 0):.0f} unidades", delta_color="off")
+    if meta:
+        st.progress(min(fat / meta, 1.0), text=f"Meta do dia: R$ {formatar_numero_br(meta)}")
+    else:
+        st.info("Sem meta para hoje. Cadastre a meta padrão na aba 🎯 Metas.")
+    if dados_hoje.get("atualizado_em"):
+        st.caption(f"Última atualização do robô: {str(dados_hoje['atualizado_em'])[11:16]}")
+    else:
+        st.caption("O robô ainda não mandou as vendas de hoje.")
+    nomes = {p: (equipes.get(p) or ("", ""))[0] for p in ("PAR", "IMPAR")}
+    st.markdown(f"Hoje joga: **{nomes['PAR' if par_hoje else 'IMPAR']}** (dia {'par' if par_hoje else 'ímpar'}).")
+    disputa = tv.get("equipes") or []
+    if disputa:
+        criterio = tv.get("criterio", "valor")
+        st.dataframe(pd.DataFrame([{
+            "Equipe": e["nome"], "Dias": "pares" if e["paridade"] == "PAR" else "ímpares",
+            "Adicionais no mês (R$)": formatar_numero_br(float(e["valor_mes"] or 0)),
+            "Adicionais no mês (qtd)": f"{float(e['qtd_mes'] or 0):.0f}", "Dias com venda": e["dias"],
+        } for e in disputa]), hide_index=True, use_container_width=True)
+        st.caption("A disputa é decidida pelo " + ("valor em R$" if criterio == "valor" else "número de adicionais vendidos")
+                   + " no mês. Troque em ⚙️ Ajustes.")
+
+    aba_eq, aba_meta, aba_aj = st.tabs(["👥 Equipes", "🎯 Metas", "⚙️ Ajustes"])
+
+    with aba_eq:
+        st.caption("Uma equipe trabalha nos dias pares e a outra nos ímpares. Coloque um integrante por linha.")
+        with st.form("placar_equipes"):
+            col_par, col_impar = st.columns(2)
+            campos = {}
+            for col, paridade, rotulo in ((col_par, "PAR", "Dias pares (2, 4, 6...)"), (col_impar, "IMPAR", "Dias ímpares (1, 3, 5...)")):
+                nome_atual, integrantes_atual = equipes.get(paridade, ("", ""))
+                with col:
+                    st.markdown(f"**{rotulo}**")
+                    nome = st.text_input("Nome da equipe", value=nome_atual, key=f"placar_nome_{paridade}", max_chars=40)
+                    integrantes = st.text_area("Integrantes (um por linha)", value=integrantes_atual,
+                                               key=f"placar_int_{paridade}", height=180)
+                    campos[paridade] = (nome.strip(), integrantes)
+            if st.form_submit_button("💾 Salvar equipes", type="primary"):
+                if not all(n for n, _ in campos.values()):
+                    st.error("Dê um nome para as duas equipes.")
+                else:
+                    with conectar_db() as conn, conn.cursor() as cur:
+                        for paridade, (nome, integrantes) in campos.items():
+                            limpos = "\n".join(l.strip() for l in integrantes.splitlines() if l.strip())
+                            cur.execute("""UPDATE placar_equipes SET nome=%s, integrantes=%s, atualizado_em=NOW()
+                                           WHERE paridade=%s""", (nome, limpos, paridade))
+                    st.success("Equipes salvas. A TV mostra os nomes novos em até 1 minuto.")
+                    st.rerun()
+
+    with aba_meta:
+        st.caption("A meta padrão vale para todos os dias. Para um dia diferente (sábado, feriado, promoção), cadastre a meta só daquele dia.")
+        with st.form("placar_meta_padrao"):
+            padrao = st.number_input("Meta padrão do dia (R$)", min_value=0.0, step=100.0,
+                                     value=float(cfg.get("meta_padrao") or 0), format="%.2f")
+            if st.form_submit_button("💾 Salvar meta padrão", type="primary"):
+                placar_salvar_config({"meta_padrao": round(padrao, 2)})
+                st.success("Meta padrão salva.")
+                st.rerun()
+        st.markdown("**Meta de um dia específico**")
+        with st.form("placar_meta_dia"):
+            cd1, cd2 = st.columns(2)
+            dia_meta = cd1.date_input("Dia", value=hoje, format="DD/MM/YYYY")
+            valor_meta = cd2.number_input("Meta desse dia (R$)", min_value=0.0, step=100.0, format="%.2f")
+            if st.form_submit_button("💾 Salvar meta do dia"):
+                with conectar_db() as conn, conn.cursor() as cur:
+                    cur.execute("""INSERT INTO placar_metas (dia, meta) VALUES (%s,%s)
+                                   ON CONFLICT (dia) DO UPDATE SET meta=EXCLUDED.meta""", (dia_meta, round(valor_meta, 2)))
+                st.success(f"Meta de {dia_meta:%d/%m/%Y} salva.")
+                st.rerun()
+        if metas_dia:
+            st.dataframe(pd.DataFrame([{"Dia": d.strftime("%d/%m/%Y"), "Meta (R$)": formatar_numero_br(float(m))}
+                                       for d, m in metas_dia]), hide_index=True, use_container_width=True)
+            apagar = st.selectbox("Apagar a meta de um dia (volta a valer a padrão)", [None] + [d for d, _ in metas_dia],
+                                  format_func=lambda d: "Escolha..." if d is None else d.strftime("%d/%m/%Y"))
+            if apagar and st.button("🗑️ Apagar meta deste dia"):
+                with conectar_db() as conn, conn.cursor() as cur:
+                    cur.execute("DELETE FROM placar_metas WHERE dia=%s", (apagar,))
+                st.rerun()
+
+    with aba_aj:
+        with st.form("placar_ajustes"):
+            titulo = st.text_input("Nome que aparece no topo da TV", value=cfg.get("titulo") or "Spoleto Capry", max_chars=40)
+            criterio = st.radio("A disputa das equipes é decidida por", ["valor", "quantidade"],
+                                index=0 if cfg.get("criterio", "valor") == "valor" else 1, horizontal=True,
+                                format_func=lambda c: "Valor em R$ dos adicionais" if c == "valor" else "Quantidade de adicionais")
+            link = st.text_input("Endereço da página da TV (Netlify)", value=cfg.get("link_tv") or "",
+                                 placeholder="https://placar-spoleto.netlify.app")
+            if st.form_submit_button("💾 Salvar ajustes", type="primary"):
+                placar_salvar_config({"titulo": titulo.strip() or "Spoleto Capry", "criterio": criterio, "link_tv": link.strip()})
+                st.success("Ajustes salvos.")
+                st.rerun()
+        if cfg.get("link_tv"):
+            st.link_button("📺 Abrir a página da TV", cfg["link_tv"])
+        st.caption("Segurança: a página da TV usa a chave pública do Supabase e só consegue ler o placar. "
+                   "As outras tabelas (DRE, boletos, usuários) ficam bloqueadas para essa chave.")
+
+
+if menu == "📺 Placar da TV":
+    interface_placar_tv()
 
 # ==============================================================================
 # 1. ABA DO DRE OFICIAL
@@ -3488,25 +3583,6 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
             type="primary",
             use_container_width=True,
         )
-        try:
-            dados_pdf = gerar_pdf_dre(
-                NOMES_MESES[mes_ativo], estrutura_dre_spoleto,
-                indicadores=[("Venda Bruta", venda_bruta), ("Total CMV com frete", total_cmv),
-                             ("Lucro Bruto", lucro_bruto), ("Resultado Final", res_final)],
-                totais=[("Total despesas operacionais", total_despesas_operacionais),
-                        ("Subtotal não operacionais", despesas_nao_operacionais),
-                        ("Total geral", total_geral_despesas)],
-            )
-        except Exception as erro_pdf:
-            st.warning(f"Não foi possível gerar o PDF: {type(erro_pdf).__name__}.")
-        else:
-            st.download_button(
-                label="📄 Baixar DRE em PDF",
-                data=dados_pdf,
-                file_name=f"DRE_Spoleto_{mes_ativo}.pdf",
-                mime="application/pdf",
-                use_container_width=True,
-            )
 
     # ==============================================================================
     # 2. ABA DE ESCANEAR NOTA & ALIMENTAR DRE
