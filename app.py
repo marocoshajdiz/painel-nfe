@@ -2871,10 +2871,15 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
         st.stop()
 
     cmv_auto, aviso_cmv = apurar_cmv_automatico(mes_ativo)
+    # Variação de inventário (Estoque inicial - Final), como na planilha modelo.
+    # Positiva: consumiu estoque e aumenta o CMV. Negativa: estoque cresceu e reduz o CMV.
+    # Sem inventário fechado não há variação apurada: entra como zero.
+    variacao_estoque = (round(cmv_auto["Estoque Inicial"] - cmv_auto["Estoque Final"], 2)
+                        if cmv_auto is not None else 0.0)
     if aviso_cmv:
-        st.info("📦 Inventário ainda não fechado: " + aviso_cmv + " A DRE usa a soma das quatro categorias e adiciona fretes uma única vez.")
+        st.info("📦 Inventário ainda não fechado: " + aviso_cmv + " Até lá, a variação de inventário aparece zerada na DRE e o CMV usa só as compras e os fretes.")
     else:
-        st.success("📦 Inventário fechado disponível para conferência. Na DRE, o subtotal CMV usa a soma das quatro categorias, conforme critério solicitado.")
+        st.success("📦 Inventário fechado: a variação (estoque inicial − final) já está somada ao subtotal CMV da DRE.")
         if cmv_auto["CMV Consolidado"] < 0:
             st.warning("Há CMV negativo. Confira compras, quantidades e custos antes de utilizar a DRE.")
 
@@ -3005,7 +3010,7 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
         }
         subtotais_ao_vivo["Delivery"] = subtotais_ao_vivo["Delivery"] + abs(valor_ao_vivo("Taxa de entrega arrecadada"))
         subtotais_ao_vivo["Estoque/CMV e fretes"] = (
-            total_compras_cmv
+            total_compras_cmv + variacao_estoque
         ) + valor_ao_vivo("Fretes")
         total_operacional_ao_vivo = sum(subtotais_ao_vivo.values())
         contas_nao_operacionais_ao_vivo = [
@@ -3056,7 +3061,7 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
     cmv_fret = v("Fretes")
     # Enquanto o inventário não estiver fechado, as compras são uma
     # aproximação gerencial do CMV; não apresentamos lucro bruto inflado.
-    cmv_para_resultado = total_compras_cmv  # soma das quatro categorias, sem frete
+    cmv_para_resultado = total_compras_cmv + variacao_estoque  # compras + variação de inventário, sem frete
     total_cmv = cmv_para_resultado + cmv_fret
     lucro_bruto = rec_liquida - total_cmv
 
@@ -3087,7 +3092,7 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
     # como referência TEMPORÁRIA de gasto operacional. Após o fechamento,
     # substituir pelas informações de CMV consolidado, sem duplicar compras.
     compras_provisorias = total_compras_cmv
-    custo_estoque_para_despesas = total_compras_cmv
+    custo_estoque_para_despesas = cmv_para_resultado  # mesmo CMV do lucro bruto
     grupos_operacionais = {
         "Impostos": imp_fed + imp_est,
         "Total CMV (com frete)": custo_estoque_para_despesas + cmv_fret,
@@ -3190,7 +3195,7 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
             html_resumo += '</div>'
         html_resumo += '</div>'
         st.markdown(html_resumo, unsafe_allow_html=True)
-        st.caption("Critério gerencial escolhido: CMV sem frete = Alimentos (sem Horte) + Horte + Bebidas + Descartáveis; CMV com frete = subtotal + fretes. O inventário é apresentado à parte para conferência.")
+        st.caption("Critério gerencial escolhido: CMV sem frete = Alimentos (sem Horte) + Horte + Bebidas + Descartáveis + variação de inventário (estoque inicial − final); CMV com frete = subtotal + fretes.")
         st.markdown("#### 🧾 Compras do mês para composição do CMV")
         # Cartões responsivos: números completos, sem truncamento do st.metric.
         st.markdown("""
@@ -3306,11 +3311,12 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
                 {"Componente": "Total de compras elegíveis", "Valor (R$)": total_compras_cmv},
                 {"Componente": "Estoque inicial", "Valor (R$)": cmv_auto["Estoque Inicial"] if cmv_auto else None},
                 {"Componente": "Estoque final", "Valor (R$)": cmv_auto["Estoque Final"] if cmv_auto else None},
-                {"Componente": "Subtotal CMV sem frete (soma das quatro categorias)", "Valor (R$)": cmv_para_resultado},
+                {"Componente": "Variação de inventário (inicial − final)", "Valor (R$)": variacao_estoque if cmv_auto else None},
+                {"Componente": "Subtotal CMV sem frete (compras + variação)", "Valor (R$)": cmv_para_resultado},
                 {"Componente": "Fretes e carretos", "Valor (R$)": cmv_fret},
                 {"Componente": "Total CMV com frete", "Valor (R$)": total_cmv},
             ]), hide_index=True, use_container_width=True)
-            st.caption("Neste demonstrativo, o subtotal é a soma das quatro categorias. Estoque inicial e final ficam para conferência e não alteram o subtotal. Para apuração contábil de CMV, é necessário considerar a variação do estoque.")
+            st.caption("Subtotal CMV = compras das quatro categorias + estoque inicial − estoque final. A variação só entra depois que o inventário do mês é fechado.")
 
         estrutura_dre_spoleto = [
             {"CONTA": "🔹 VENDA BRUTA", "VALOR": venda_bruta, "%": "100.00%"},
@@ -3321,12 +3327,15 @@ if menu.startswith("📊 DRE Spoleto") or menu in ("📈 Dashboard de Gráficos"
             {"CONTA": "∑ SUBTOTAL IMPOSTOS", "VALOR": imp_fed + imp_est, "%": pct(imp_fed + imp_est)},
             {"CONTA": "🔹 RECEITA LÍQUIDA", "VALOR": rec_liquida, "%": pct(rec_liquida)},
             {"CONTA": "----------------------------------------", "VALOR": None, "%": ""},
-            # Compras por categoria são informativas: Horte aparece separado,
-            # mas já compõe o subtotal CMV. Não somar estas linhas novamente.
+            # Horte aparece separado de Alimentos. As quatro compras e a variação
+            # de inventário já compõem o subtotal CMV: não somar novamente.
             {"CONTA": "  • Alimentos (sem Horte)", "VALOR": compras_alimentos, "%": pct(compras_alimentos)},
             {"CONTA": "  • Horte", "VALOR": compras_horte, "%": pct(compras_horte)},
             {"CONTA": "  • Bebidas", "VALOR": compras_bebidas, "%": pct(compras_bebidas)},
             {"CONTA": "  • Descartáveis", "VALOR": compras_descartaveis, "%": pct(compras_descartaveis)},
+            {"CONTA": ("  • Variação de inventário (Estoque inicial - Final)" if cmv_auto is not None
+                       else "  • Variação de inventário (Estoque inicial - Final) — inventário não fechado"),
+             "VALOR": variacao_estoque, "%": pct(variacao_estoque)},
             # Modelo da planilha: subtotal sem frete + frete = CMV total.
             # As linhas informativas acima NÃO entram novamente no somatório.
             {"CONTA": "📦 SUBTOTAL CMV (SEM FRETE)",
